@@ -1,0 +1,16 @@
+.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+meal_vision.db
+.env
+.env.*
+app/uploads/*
+!app/uploads/.gitkeep
+.DS_Store
+DerivedData/
+*.swp
+*.swo
+ios/MealVisionIOS.xcodeproj/project.xcworkspace/xcuserdata/
+ios/MealVisionIOS.xcodeproj/xcuserdata/
+ios/MealVisionIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/

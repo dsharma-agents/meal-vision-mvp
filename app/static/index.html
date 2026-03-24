@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Meal Vision MVP</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">Meal Vision MVP</p>
+          <h1>Track meals from photos. Estimate calories. Plan the rest of the day.</h1>
+          <p class="hero-copy">
+            Upload a meal image, get an estimated nutrition breakdown, keep a logging streak,
+            and receive meal suggestions based on what you already consumed.
+          </p>
+        </div>
+        <div class="hero-card" id="health-card">
+          <span class="pill">Checking API status...</span>
+        </div>
+      </header>
+
+      <main class="grid">
+        <section class="card">
+          <h2>Your Profile</h2>
+          <form id="profile-form" class="stack">
+            <div class="field-row">
+              <label>Name<input name="name" required /></label>
+              <label>Age<input name="age" type="number" min="10" required /></label>
+            </div>
+            <div class="field-row">
+              <label>Weight (kg)<input name="weight_kg" type="number" step="0.1" required /></label>
+              <label>Height (cm)<input name="height_cm" type="number" step="0.1" required /></label>
+            </div>
+            <div class="field-row">
+              <label>
+                Goal
+                <select name="goal">
+                  <option value="fat_loss">Fat loss</option>
+                  <option value="maintenance">Maintenance</option>
+                  <option value="muscle_gain">Muscle gain</option>
+                </select>
+              </label>
+              <label>
+                Diet preference
+                <input name="dietary_preference" placeholder="Balanced, vegetarian, high-protein..." />
+              </label>
+            </div>
+            <div class="field-row">
+              <label>Calories<input name="calorie_target" type="number" required /></label>
+              <label>Protein (g)<input name="protein_target" type="number" required /></label>
+            </div>
+            <div class="field-row">
+              <label>Carbs (g)<input name="carb_target" type="number" required /></label>
+              <label>Fat (g)<input name="fat_target" type="number" required /></label>
+            </div>
+            <button type="submit">Save Profile</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>Log a Meal</h2>
+          <form id="meal-form" class="stack">
+            <div class="field-row">
+              <label>
+                Meal type
+                <select name="meal_type">
+                  <option value="breakfast">Breakfast</option>
+                  <option value="lunch">Lunch</option>
+                  <option value="dinner">Dinner</option>
+                  <option value="snack">Snack</option>
+                </select>
+              </label>
+              <label>
+                Consumed at
+                <input name="consumed_at" type="datetime-local" />
+              </label>
+            </div>
+            <label class="file-field">
+              Meal image
+              <input name="image" type="file" accept="image/*" required />
+            </label>
+            <div class="preview-shell">
+              <img id="image-preview" alt="Meal preview" hidden />
+            </div>
+            <button type="submit">Analyze Meal</button>
+          </form>
+          <p class="subtle" id="meal-status">Upload an image to analyze your meal.</p>
+        </section>
+
+        <section class="card">
+          <h2>Today</h2>
+          <div id="totals" class="metric-grid"></div>
+          <div class="streak-row" id="streaks"></div>
+        </section>
+
+        <section class="card wide">
+          <div class="section-head">
+            <h2>Recommendations</h2>
+            <input id="day-picker" type="date" />
+          </div>
+          <div id="recommendations" class="recommendation-grid"></div>
+        </section>
+
+        <section class="card wide">
+          <h2>Meals Logged</h2>
+          <div id="meals" class="meal-list"></div>
+        </section>
+      </main>
+    </div>
+    <script src="/static/app.js" defer></script>
+  </body>
+  </html>

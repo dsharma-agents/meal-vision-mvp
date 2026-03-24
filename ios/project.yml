@@ -1,0 +1,20 @@
+name: MealVisionIOS
+options:
+  minimumXcodeGenVersion: 2.38.0
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: com.deepaksharma.mealvision
+    SWIFT_VERSION: 5.0
+targets:
+  MealVisionIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - MealVisionIOS
+    info:
+      path: MealVisionIOS/Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: MealVisionIOS/Info.plist
+        DEVELOPMENT_ASSET_PATHS: "\"MealVisionIOS/Preview Content\""
