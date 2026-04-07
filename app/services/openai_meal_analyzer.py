@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -14,10 +15,15 @@ except ImportError:  # pragma: no cover
     OpenAI = None
 
 
+logger = logging.getLogger("mealvision.analyzer")
+
+
 SYSTEM_PROMPT = """
 You analyze meal photos for a nutrition tracking app.
 Return strict JSON with the shape:
 {
+  "is_food_image": true,
+  "rejection_reason": null,
   "summary": "short meal summary",
   "items": [
     {
@@ -39,6 +45,7 @@ Return strict JSON with the shape:
   }
 }
 Rules:
+- If the image is not food, meal packaging, or a plated drink/snack intended for nutrition tracking, set "is_food_image" to false, set a short "rejection_reason", and return empty items with zero totals.
 - Estimate portion sizes conservatively from the image.
 - Focus on likely foods, not all possible foods.
 - If the image is unclear, mention the uncertainty in assumptions.
@@ -201,6 +208,8 @@ def _demo_analysis(meal_type: str, assumption: Optional[str] = None, source: str
         totals=totals,
         assumptions=[assumption] if assumption else [],
         source=source,
+        is_food_image=True,
+        rejection_reason=None,
     )
 
 
@@ -258,12 +267,15 @@ class MealAnalyzer:
                 ],
             )
         except Exception as exc:
+            logger.warning("openai analyze fallback reason=%s meal_type=%s image_path=%s", str(exc), meal_type, image_path)
             return self._fallback_analysis(meal_type, str(exc))
 
         raw_text = getattr(response, "output_text", "") or ""
+        logger.info("openai raw response meal_type=%s image_path=%s payload=%s", meal_type, image_path, raw_text[:1000])
         try:
             parsed = json.loads(raw_text)
         except json.JSONDecodeError as exc:
+            logger.warning("openai analyze invalid json meal_type=%s image_path=%s", meal_type, image_path)
             return self._fallback_analysis(meal_type, f"invalid JSON response: {raw_text[:120]}")
 
         items = [FoodItem(**item) for item in parsed.get("items", [])]
@@ -278,6 +290,8 @@ class MealAnalyzer:
 
         try:
             return MealAnalysis(
+                is_food_image=bool(parsed.get("is_food_image", True)),
+                rejection_reason=parsed.get("rejection_reason"),
                 summary=parsed.get("summary", "Meal analysis"),
                 items=items,
                 totals=MacroTotals(**totals_payload),
@@ -285,4 +299,5 @@ class MealAnalyzer:
                 source="openai",
             )
         except Exception as exc:
+            logger.warning("openai analyze invalid payload meal_type=%s image_path=%s reason=%s", meal_type, image_path, str(exc))
             return self._fallback_analysis(meal_type, f"invalid structured payload: {exc}")

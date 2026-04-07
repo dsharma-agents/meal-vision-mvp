@@ -4,6 +4,7 @@ enum APIError: LocalizedError {
     case invalidURL
     case invalidResponse
     case server(String)
+    case decoding(String)
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +13,8 @@ enum APIError: LocalizedError {
         case .invalidResponse:
             return "The backend returned an unexpected response."
         case .server(let message):
+            return message
+        case .decoding(let message):
             return message
         }
     }
@@ -94,7 +97,7 @@ final class APIClient {
         fileName: String,
         mealType: MealType,
         consumedAt: Date
-    ) async throws -> AnalyzeMealResponse {
+    ) async throws -> AnalyzeMealDraftResponse {
         guard let base = URL(string: baseURL), let url = URL(string: "/api/meals/analyze", relativeTo: base) else {
             throw APIError.invalidURL
         }
@@ -122,7 +125,11 @@ final class APIClient {
 
         let (data, response) = try await session.data(for: request)
         try validate(response: response, data: data)
-        return try decoder.decode(AnalyzeMealResponse.self, from: data)
+        return try decode(AnalyzeMealDraftResponse.self, from: data)
+    }
+
+    func saveMeal(_ payload: SaveMealRequest, baseURL: String) async throws -> AnalyzeMealResponse {
+        try await request(path: "/api/meals", method: "POST", body: payload, baseURL: baseURL)
     }
 
     private func request<T: Decodable>(path: String, baseURL: String) async throws -> T {
@@ -131,7 +138,7 @@ final class APIClient {
         }
         let (data, response) = try await session.data(from: url)
         try validate(response: response, data: data)
-        return try decoder.decode(T.self, from: data)
+        return try decode(T.self, from: data)
     }
 
     private func request<T: Decodable, Body: Encodable>(
@@ -149,7 +156,18 @@ final class APIClient {
         request.httpBody = try encoder.encode(body)
         let (data, response) = try await session.data(for: request)
         try validate(response: response, data: data)
-        return try decoder.decode(T.self, from: data)
+        return try decode(T.self, from: data)
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            let payload = String(data: data, encoding: .utf8) ?? "<non-utf8 response>"
+            print("API decode failure for \(T.self): \(error)")
+            print("Response payload: \(payload)")
+            throw APIError.decoding("Response decoding failed: \(error.localizedDescription)")
+        }
     }
 
     private func validate(response: URLResponse, data: Data) throws {

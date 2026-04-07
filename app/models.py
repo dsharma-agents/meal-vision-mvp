@@ -33,6 +33,8 @@ class MealAnalysis(BaseModel):
     totals: MacroTotals
     assumptions: List[str] = Field(default_factory=list)
     source: str = "demo"
+    is_food_image: bool = True
+    rejection_reason: Optional[str] = None
 
 
 class Profile(BaseModel):
@@ -93,3 +95,17 @@ class DashboardResponse(BaseModel):
 class AnalyzeMealResponse(BaseModel):
     meal: StoredMeal
     dashboard: DashboardResponse
+
+
+class AnalyzeMealDraftResponse(BaseModel):
+    meal_type: MealType
+    consumed_at: datetime
+    image_path: str
+    analysis: MealAnalysis
+
+
+class SaveMealRequest(BaseModel):
+    meal_type: MealType
+    consumed_at: datetime
+    image_path: str
+    analysis: MealAnalysis

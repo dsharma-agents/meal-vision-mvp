@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app import db, main
 from app.config import get_settings, reload_settings
-from app.models import MealAnalysis
+from app.models import FoodItem, MacroTotals, MealAnalysis
 from app.services.openai_meal_analyzer import MealAnalyzer
 
 
@@ -20,6 +20,22 @@ class _BoomResponses:
 
 class _BoomClient:
     responses = _BoomResponses()
+
+
+class _NonFoodAnalyzer:
+    def reload(self, settings: object = None) -> None:
+        return None
+
+    def analyze(self, image_path: str, meal_type: str) -> MealAnalysis:
+        return MealAnalysis(
+            summary="This appears to be a non-food image.",
+            items=[],
+            totals=MacroTotals(),
+            assumptions=["No food items detected."],
+            source="openai",
+            is_food_image=False,
+            rejection_reason="This image does not appear to contain food.",
+        )
 
 
 class BackendFlowTests(unittest.TestCase):
@@ -97,9 +113,10 @@ class BackendFlowTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
-        self.assertEqual(payload["meal"]["meal_type"], "lunch")
-        self.assertGreater(payload["meal"]["analysis"]["totals"]["calories"], 0)
-        self.assertEqual(len(payload["dashboard"]["meals"]), 1)
+        self.assertEqual(payload["meal_type"], "lunch")
+        self.assertGreater(payload["analysis"]["totals"]["calories"], 0)
+        self.assertTrue(payload["image_path"].startswith("/uploads/"))
+        self.assertEqual(db.get_dashboard(__import__("datetime").date.today()).meals, [])
         self.assertTrue(any(Path(self.upload_dir).iterdir()))
 
     def test_invalid_meal_type_is_rejected(self) -> None:
@@ -110,6 +127,69 @@ class BackendFlowTests(unittest.TestCase):
                 data={"meal_type": "dessert"},
             )
         self.assertEqual(response.status_code, 400)
+
+    def test_analyze_endpoint_accepts_zulu_timestamps(self) -> None:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/meals/analyze",
+                files={"image": ("meal.jpg", b"fake-image-bytes", "image/jpeg")},
+                data={"meal_type": "lunch", "consumed_at": "2026-03-25T12:00:00Z"},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["consumed_at"], "2026-03-25T12:00:00Z")
+
+    def test_save_meal_persists_edited_analysis(self) -> None:
+        with TestClient(main.app) as client:
+            draft = client.post(
+                "/api/meals/analyze",
+                files={"image": ("meal.jpg", b"fake-image-bytes", "image/jpeg")},
+                data={"meal_type": "lunch", "consumed_at": "2026-03-25T12:00:00Z"},
+            )
+            self.assertEqual(draft.status_code, 200, draft.text)
+
+            payload = draft.json()
+            payload["analysis"]["summary"] = "Edited lunch summary"
+            payload["analysis"]["items"] = [
+                {
+                    "name": "Edited rice bowl",
+                    "estimated_portion": "1 bowl",
+                    "calories": 480,
+                    "protein_g": 18,
+                    "carbs_g": 72,
+                    "fat_g": 10,
+                    "confidence": 0.8,
+                }
+            ]
+            payload["analysis"]["totals"] = {
+                "calories": 1,
+                "protein_g": 1,
+                "carbs_g": 1,
+                "fat_g": 1,
+            }
+            saved = client.post("/api/meals", json=payload)
+
+        self.assertEqual(saved.status_code, 200, saved.text)
+        saved_payload = saved.json()
+        self.assertEqual(saved_payload["meal"]["analysis"]["summary"], "Edited lunch summary")
+        self.assertEqual(saved_payload["meal"]["analysis"]["totals"]["calories"], 480)
+        self.assertEqual(len(saved_payload["dashboard"]["meals"]), 1)
+
+    def test_non_food_image_is_rejected(self) -> None:
+        original_analyzer = main.analyzer
+        main.analyzer = _NonFoodAnalyzer()
+        self.addCleanup(lambda: setattr(main, "analyzer", original_analyzer))
+
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/meals/analyze",
+                files={"image": ("meal.jpg", b"fake-image-bytes", "image/jpeg")},
+                data={"meal_type": "lunch"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("does not appear to contain food", response.text)
 
 
 if __name__ == "__main__":

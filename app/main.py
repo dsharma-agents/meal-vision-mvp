@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import shutil
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -12,8 +13,11 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings, reload_settings
 from .db import get_dashboard, get_meal, get_profile, init_db, insert_meal, update_profile
-from .models import AnalyzeMealResponse, DashboardResponse, Profile, ProfileUpdate
+from .models import AnalyzeMealDraftResponse, AnalyzeMealResponse, DashboardResponse, MacroTotals, Profile, ProfileUpdate, SaveMealRequest
 from .services.openai_meal_analyzer import MealAnalyzer
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("mealvision.api")
 
 app = FastAPI(title="Meal Vision MVP")
 analyzer = MealAnalyzer()
@@ -26,6 +30,41 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _parse_consumed_at(value: Optional[str]) -> datetime:
+    if not value:
+        return datetime.now(timezone.utc)
+
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+
+    parsed = datetime.fromisoformat(normalized)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _normalize_analysis(analysis):
+    if analysis.items:
+        totals = MacroTotals(
+            calories=sum(item.calories for item in analysis.items),
+            protein_g=sum(item.protein_g for item in analysis.items),
+            carbs_g=sum(item.carbs_g for item in analysis.items),
+            fat_g=sum(item.fat_g for item in analysis.items),
+        )
+        return analysis.model_copy(update={"totals": totals})
+    return analysis.model_copy(
+        update={
+            "totals": MacroTotals(
+                calories=0,
+                protein_g=0,
+                carbs_g=0,
+                fat_g=0,
+            )
+        }
+    )
 
 
 @app.on_event("startup")
@@ -73,12 +112,12 @@ def dashboard(day: Optional[str] = None) -> DashboardResponse:
     return get_dashboard(target_day)
 
 
-@app.post("/api/meals/analyze", response_model=AnalyzeMealResponse)
+@app.post("/api/meals/analyze", response_model=AnalyzeMealDraftResponse)
 async def analyze_meal(
     meal_type: str = Form(...),
     consumed_at: Optional[str] = Form(None),
     image: UploadFile = File(...),
-) -> AnalyzeMealResponse:
+) -> AnalyzeMealDraftResponse:
     settings = get_settings()
     if meal_type not in {"breakfast", "lunch", "dinner", "snack"}:
         raise HTTPException(status_code=400, detail="Invalid meal type")
@@ -90,15 +129,55 @@ async def analyze_meal(
     with destination.open("wb") as buffer:
         shutil.copyfileobj(image.file, buffer)
 
+    consumed_dt = _parse_consumed_at(consumed_at)
     try:
         analysis = analyzer.analyze(str(destination), meal_type)
     except Exception as exc:  # pragma: no cover
+        logger.exception("meal analyze failed", extra={"meal_type": meal_type, "image_path": str(destination)})
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    consumed_dt = datetime.fromisoformat(consumed_at) if consumed_at else datetime.now(timezone.utc)
-    if consumed_dt.tzinfo is None:
-        consumed_dt = consumed_dt.replace(tzinfo=timezone.utc)
-    meal_id = insert_meal(meal_type, consumed_dt, f"/uploads/{safe_name}", analysis)
+    analysis = _normalize_analysis(analysis)
+    logger.info(
+        "meal analyze completed meal_type=%s source=%s is_food_image=%s image_path=%s summary=%s rejection_reason=%s",
+        meal_type,
+        analysis.source,
+        analysis.is_food_image,
+        f"/uploads/{safe_name}",
+        analysis.summary[:160],
+        analysis.rejection_reason,
+    )
+
+    if not analysis.is_food_image:
+        raise HTTPException(
+            status_code=400,
+            detail=analysis.rejection_reason or "The uploaded image does not look like a food photo.",
+        )
+
+    return AnalyzeMealDraftResponse(
+        meal_type=meal_type,
+        consumed_at=consumed_dt,
+        image_path=f"/uploads/{safe_name}",
+        analysis=analysis,
+    )
+
+
+@app.post("/api/meals", response_model=AnalyzeMealResponse)
+def save_meal(payload: SaveMealRequest) -> AnalyzeMealResponse:
+    if payload.image_path.startswith("/uploads/") is False:
+        raise HTTPException(status_code=400, detail="Invalid image path")
+    if not payload.analysis.is_food_image:
+        raise HTTPException(status_code=400, detail=payload.analysis.rejection_reason or "Image is not a food photo")
+
+    analysis = _normalize_analysis(payload.analysis)
+    meal_id = insert_meal(payload.meal_type, payload.consumed_at, payload.image_path, analysis)
     saved_meal = get_meal(meal_id)
-    board = get_dashboard(consumed_dt.date())
+    board = get_dashboard(payload.consumed_at.date())
+    logger.info(
+        "meal saved meal_id=%s meal_type=%s image_path=%s calories=%s source=%s",
+        meal_id,
+        payload.meal_type,
+        payload.image_path,
+        saved_meal.analysis.totals.calories,
+        saved_meal.analysis.source,
+    )
     return AnalyzeMealResponse(meal=saved_meal, dashboard=board)

@@ -10,6 +10,15 @@ struct LogMealView: View {
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var imageData: Data?
     @State private var previewImage: Image?
+    @State private var draftAnalysis = MealAnalysis(
+        summary: "",
+        items: [],
+        totals: MacroTotals(calories: 0, proteinG: 0, carbsG: 0, fatG: 0),
+        assumptions: [],
+        source: "draft",
+        isFoodImage: true,
+        rejectionReason: nil
+    )
 
     var body: some View {
         NavigationStack {
@@ -18,10 +27,13 @@ struct LogMealView: View {
                     ScreenHeader(
                         eyebrow: "Camera first",
                         title: "Log a plate",
-                        subtitle: "Pick a meal photo, set the time, and push it straight through analysis."
+                        subtitle: "Pick a meal photo, generate a draft, then tune the nutrition details before saving."
                     )
                     mealControls
                     uploadCard
+                    if viewModel.mealDraft != nil {
+                        analysisEditorCard
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18)
@@ -33,6 +45,13 @@ struct LogMealView: View {
         }
         .task(id: selectedPhoto) {
             await loadSelectedPhoto()
+        }
+        .onChange(of: viewModel.mealDraft?.imagePath) { _, _ in
+            if let draft = viewModel.mealDraft {
+                selectedMealType = draft.mealType
+                consumedAt = draft.consumedAt
+                draftAnalysis = draft.analysis
+            }
         }
     }
 
@@ -100,7 +119,7 @@ struct LogMealView: View {
                             viewModel.errorMessage = "Pick a meal image first."
                             return
                         }
-                        await viewModel.submitMeal(
+                        await viewModel.analyzeMeal(
                             imageData: imageData,
                             mealType: selectedMealType,
                             consumedAt: consumedAt
@@ -134,11 +153,292 @@ struct LogMealView: View {
         }
     }
 
+    private var analysisEditorCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionHeader(
+                        title: "Review draft",
+                        subtitle: "The backend prefilled this meal. Tighten anything that looks off, then save."
+                    )
+
+                    draftHero
+                }
+
+                TextField("Meal summary", text: $draftAnalysis.summary, axis: .vertical)
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.white.opacity(0.72))
+                    )
+
+                if !draftAnalysis.assumptions.isEmpty {
+                    Text(draftAnalysis.assumptions.joined(separator: " "))
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+
+                HStack {
+                    Text("Detected items")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(AppTheme.textPrimary)
+
+                    Spacer()
+
+                    Button {
+                        draftAnalysis.items.append(
+                            FoodItem(
+                                name: "",
+                                estimatedPortion: "",
+                                calories: 0,
+                                proteinG: 0,
+                                carbsG: 0,
+                                fatG: 0,
+                                confidence: 1
+                            )
+                        )
+                    } label: {
+                        Label("Add Item", systemImage: "plus")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.72))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(draftAnalysis.items.indices, id: \.self) { index in
+                        editableItemCard(index: index)
+                    }
+                }
+
+                totalsRow
+
+                HStack(spacing: 12) {
+                    Button("Discard") {
+                        viewModel.discardMealDraft()
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+
+                    Button {
+                        Task {
+                            guard var draft = viewModel.mealDraft else { return }
+                            draft.mealType = selectedMealType
+                            draft.consumedAt = consumedAt
+                            draft.analysis = recomputedDraftAnalysis
+                            await viewModel.saveMealDraft(draft)
+                        }
+                    } label: {
+                        HStack {
+                            if viewModel.isSubmittingMeal {
+                                ProgressView()
+                                    .tint(.white)
+                            }
+                            Text(viewModel.isSubmittingMeal ? "Saving..." : "Save Meal")
+                        }
+                    }
+                    .buttonStyle(GradientPrimaryButtonStyle())
+                }
+            }
+        }
+    }
+
+    private var draftHero: some View {
+        let totals = recomputedDraftAnalysis.totals
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Draft ready")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AppTheme.textSecondary)
+
+                    Text("\(totals.calories) kcal")
+                        .font(.system(size: 34, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AppTheme.textPrimary)
+                }
+
+                Spacer()
+
+                Text(draftAnalysis.source.uppercased())
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(AppTheme.textPrimary)
+                    )
+            }
+
+            HStack(spacing: 10) {
+                MacroPill(label: "Protein", value: "\(Int(totals.proteinG.rounded()))g", tint: AppTheme.green)
+                MacroPill(label: "Carbs", value: "\(Int(totals.carbsG.rounded()))g", tint: AppTheme.orangeLight)
+                MacroPill(label: "Fat", value: "\(Int(totals.fatG.rounded()))g", tint: AppTheme.orange)
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.74),
+                            AppTheme.cream.opacity(0.94),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+    }
+
+    private func editableItemCard(index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Item \(index + 1)")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text(confidenceLabel(for: draftAnalysis.items[index].confidence))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+
+                Spacer()
+
+                Button {
+                    draftAnalysis.items.remove(at: index)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .padding(10)
+                        .background(
+                            Circle()
+                                .fill(Color.white.opacity(0.72))
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            TextField("Food name", text: $draftAnalysis.items[index].name)
+                .textInputAutocapitalization(.words)
+                .padding(14)
+                .background(inputFill)
+
+            TextField("Estimated portion", text: $draftAnalysis.items[index].estimatedPortion)
+                .padding(14)
+                .background(inputFill)
+
+            HStack(spacing: 10) {
+                editableNumberField("Kcal", value: $draftAnalysis.items[index].calories)
+                editableDecimalField("Protein", value: $draftAnalysis.items[index].proteinG)
+            }
+
+            HStack(spacing: 10) {
+                editableDecimalField("Carbs", value: $draftAnalysis.items[index].carbsG)
+                editableDecimalField("Fat", value: $draftAnalysis.items[index].fatG)
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color.white.opacity(0.50))
+        )
+    }
+
+    private var totalsRow: some View {
+        let totals = recomputedDraftAnalysis.totals
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Updated totals")
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(AppTheme.textPrimary)
+
+            HStack(spacing: 10) {
+                MacroPill(label: "Protein", value: "\(Int(totals.proteinG.rounded()))g", tint: AppTheme.green)
+                MacroPill(label: "Carbs", value: "\(Int(totals.carbsG.rounded()))g", tint: AppTheme.orangeLight)
+                MacroPill(label: "Fat", value: "\(Int(totals.fatG.rounded()))g", tint: AppTheme.orange)
+            }
+
+            Text("\(totals.calories) kcal")
+                .font(.system(size: 26, weight: .heavy, design: .rounded))
+                .foregroundStyle(AppTheme.textPrimary)
+        }
+    }
+
+    private var recomputedDraftAnalysis: MealAnalysis {
+        let items = draftAnalysis.items
+        return MealAnalysis(
+            summary: draftAnalysis.summary,
+            items: items,
+            totals: MacroTotals(
+                calories: items.reduce(0) { $0 + $1.calories },
+                proteinG: items.reduce(0) { $0 + $1.proteinG },
+                carbsG: items.reduce(0) { $0 + $1.carbsG },
+                fatG: items.reduce(0) { $0 + $1.fatG }
+            ),
+            assumptions: draftAnalysis.assumptions,
+            source: draftAnalysis.source,
+            isFoodImage: draftAnalysis.isFoodImage,
+            rejectionReason: draftAnalysis.rejectionReason
+        )
+    }
+
+    private func editableNumberField(_ label: String, value: Binding<Int>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(AppTheme.textSecondary)
+            TextField(label, value: value, format: .number)
+                .keyboardType(.numberPad)
+                .padding(14)
+                .background(inputFill)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func editableDecimalField(_ label: String, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(AppTheme.textSecondary)
+            TextField(label, value: value, format: .number)
+                .keyboardType(.decimalPad)
+                .padding(14)
+                .background(inputFill)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var inputFill: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color.white.opacity(0.72))
+    }
+
+    private func confidenceLabel(for confidence: Double) -> String {
+        switch confidence {
+        case ..<0.45:
+            return "Low confidence"
+        case 0.45..<0.75:
+            return "Medium confidence"
+        default:
+            return "High confidence"
+        }
+    }
+
     private func loadSelectedPhoto() async {
         guard let selectedPhoto else { return }
         do {
             if let data = try await selectedPhoto.loadTransferable(type: Data.self) {
                 imageData = data
+                viewModel.discardMealDraft()
                 if let uiImage = UIImage(data: data) {
                     previewImage = Image(uiImage: uiImage)
                 }
@@ -146,5 +446,40 @@ struct LogMealView: View {
         } catch {
             viewModel.errorMessage = error.localizedDescription
         }
+    }
+}
+
+private struct SecondaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 16, weight: .bold, design: .rounded))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .foregroundStyle(AppTheme.textPrimary)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.45 : 0.68))
+            )
+    }
+}
+
+private struct GradientPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 16, weight: .bold, design: .rounded))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .foregroundStyle(.white)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [AppTheme.orange, AppTheme.orangeLight],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+            )
+            .opacity(configuration.isPressed ? 0.86 : 1)
     }
 }

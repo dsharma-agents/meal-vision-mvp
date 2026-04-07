@@ -7,6 +7,7 @@ final class AppViewModel: ObservableObject {
     @Published var profile: Profile?
     @Published var isLoading = false
     @Published var isSubmittingMeal = false
+    @Published var mealDraft: AnalyzeMealDraftResponse?
     @Published var errorMessage: String?
     @Published var serverURL: String
 
@@ -62,22 +63,47 @@ final class AppViewModel: ObservableObject {
         await bootstrap()
     }
 
-    func submitMeal(imageData: Data, mealType: MealType, consumedAt: Date) async {
+    func analyzeMeal(imageData: Data, mealType: MealType, consumedAt: Date) async {
         isSubmittingMeal = true
         defer { isSubmittingMeal = false }
 
         do {
-            let response = try await client.analyzeMeal(
+            let draft = try await client.analyzeMeal(
                 baseURL: serverURL,
                 imageData: imageData,
                 fileName: "meal.jpg",
                 mealType: mealType,
                 consumedAt: consumedAt
             )
-            dashboard = response.dashboard
+            mealDraft = draft
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func saveMealDraft(_ draft: AnalyzeMealDraftResponse) async {
+        isSubmittingMeal = true
+        defer { isSubmittingMeal = false }
+
+        do {
+            let response = try await client.saveMeal(
+                SaveMealRequest(
+                    mealType: draft.mealType,
+                    consumedAt: draft.consumedAt,
+                    imagePath: draft.imagePath,
+                    analysis: draft.analysis
+                ),
+                baseURL: serverURL
+            )
+            dashboard = response.dashboard
+            mealDraft = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func discardMealDraft() {
+        mealDraft = nil
     }
 
     func imageURL(for path: String) -> URL? {

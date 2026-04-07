@@ -33,20 +33,20 @@ enum GoalType: String, Codable, CaseIterable, Identifiable {
 }
 
 struct MacroTotals: Codable {
-    let calories: Int
-    let proteinG: Double
-    let carbsG: Double
-    let fatG: Double
+    var calories: Int
+    var proteinG: Double
+    var carbsG: Double
+    var fatG: Double
 }
 
 struct FoodItem: Codable, Identifiable {
-    let name: String
-    let estimatedPortion: String
-    let calories: Int
-    let proteinG: Double
-    let carbsG: Double
-    let fatG: Double
-    let confidence: Double
+    var name: String
+    var estimatedPortion: String
+    var calories: Int
+    var proteinG: Double
+    var carbsG: Double
+    var fatG: Double
+    var confidence: Double
 
     var id: String {
         "\(name)-\(estimatedPortion)-\(calories)"
@@ -54,11 +54,13 @@ struct FoodItem: Codable, Identifiable {
 }
 
 struct MealAnalysis: Codable {
-    let summary: String
-    let items: [FoodItem]
-    let totals: MacroTotals
-    let assumptions: [String]
-    let source: String
+    var summary: String
+    var items: [FoodItem]
+    var totals: MacroTotals
+    var assumptions: [String]
+    var source: String
+    var isFoodImage: Bool = true
+    var rejectionReason: String?
 }
 
 struct Profile: Codable {
@@ -110,4 +112,18 @@ struct DashboardResponse: Codable {
 struct AnalyzeMealResponse: Codable {
     let meal: StoredMeal
     let dashboard: DashboardResponse
+}
+
+struct AnalyzeMealDraftResponse: Codable {
+    var mealType: MealType
+    var consumedAt: Date
+    var imagePath: String
+    var analysis: MealAnalysis
+}
+
+struct SaveMealRequest: Codable {
+    let mealType: MealType
+    let consumedAt: Date
+    let imagePath: String
+    let analysis: MealAnalysis
 }
